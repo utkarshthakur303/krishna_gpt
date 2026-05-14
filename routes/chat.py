@@ -3,7 +3,7 @@ from fastapi import APIRouter, HTTPException
 from models.request import ChatRequest
 from models.response import ChatResponse
 from services.retrieval import get_relevant_passages
-from services.llm import generate_response
+from services.llm_gemini import generate_response
 
 router = APIRouter()
 

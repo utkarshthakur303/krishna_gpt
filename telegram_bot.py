@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 # ── Import Krishna GPT services ────────────────────────────────────────────────
 # These are imported after load_dotenv so GOOGLE_API_KEY is already in env
 from services.retrieval import get_relevant_passages  # noqa: E402
-from services.llm import generate_response            # noqa: E402
+from services.llm_gemini import generate_response     # noqa: E402
 
 
 # ── Handlers ───────────────────────────────────────────────────────────────────
@@ -71,9 +71,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
 
     # Show a typing indicator while processing
-    await context.bot.send_chat_action(
-        chat_id=update.effective_chat.id, action="typing"
-    )
+    try:
+        await context.bot.send_chat_action(
+            chat_id=update.effective_chat.id, action="typing"
+        )
+    except Exception as e:
+        logger.warning("Could not send typing indicator: %s", e)
 
     try:
         # 1. Retrieve relevant Gita passages via ChromaDB
@@ -82,7 +85,24 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         # 2. Generate Krishna's response via Gemini
         reply = await generate_response(user_message, scripture_context)
 
-        await update.message.reply_text(reply)
+        import re
+        messages = re.findall(r'\[MSG\d+\]\s*(.*?)(?=\n\[MSG\d+\]|\Z)', reply, re.DOTALL)
+        
+        if messages:
+            for i, msg in enumerate(messages):
+                msg = msg.strip()
+                if msg:
+                    if i > 0:
+                        try:
+                            await context.bot.send_chat_action(
+                                chat_id=update.effective_chat.id, action="typing"
+                            )
+                        except Exception:
+                            pass
+                        await asyncio.sleep(2.5)  # Staggered delay to simulate texting
+                    await update.message.reply_text(msg)
+        else:
+            await update.message.reply_text(reply)
 
     except Exception as exc:
         logger.error("Error generating response: %s", exc, exc_info=True)

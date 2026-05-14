@@ -18,7 +18,7 @@ if not _API_KEY:
         "OPEN_ROUTER_API_KEY is not set. Add it to .env or export it before starting."
     )
 
-_MODEL = "qwen/qwen3-235b-a22b:free"   # Free Qwen model on OpenRouter
+_MODEL = "google/gemma-4-31b-it:free"   # Free Gemma model on OpenRouter
 _API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 # ── System prompt ──────────────────────────────────────────────────────────────

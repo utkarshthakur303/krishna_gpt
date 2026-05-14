@@ -53,7 +53,9 @@ def _load_and_index() -> None:
         metadatas.append({
             "chapter": verse.get("Chapter", "").replace("Chapter ", "Ch."),
             "verse":   verse.get("Verse", "").replace("Verse ", ""),
-            "english": verse.get("Enlgish Translation", "")[:150],
+            "sanskrit": verse.get("Sanskrit Anuvad", ""),
+            "hindi": verse.get("Hindi Anuvad", ""),
+            "english": verse.get("Enlgish Translation", ""),
         })
 
     # Batch upsert for performance
@@ -81,6 +83,8 @@ def get_relevant_passages(query: str, k: int = 1) -> str:
         return ""
 
     m = metadatas[0]
-    ref = f"{m.get('chapter', '')} {m.get('verse', '')}".strip()
-    text = m.get("english", "")[:220].strip()
-    return f"{ref}: {text}"
+    ref = f"Chapter {m.get('chapter', '')} Verse {m.get('verse', '')}".strip()
+    sanskrit = m.get('sanskrit', '').strip()
+    english = m.get('english', '').strip()
+    
+    return f"{ref}\nSanskrit: {sanskrit}\nEnglish: {english}"
