@@ -22,3 +22,8 @@ list_models.py
 test_regex.py
 test_gemini_debug.py
 test_gemini_debug2.py
+
+# Deployment artifacts (contain host IPs / keys)
+deploy/oci-env.sh
+*.pem
+.superpowers/
