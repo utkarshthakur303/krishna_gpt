@@ -5,6 +5,11 @@ APP=/opt/krishna-gpt
 STATE=/var/lib/krishna-gpt
 say() { printf '\n>> %s\n' "$*"; }
 
+# chromadb's pydantic settings stat `.env` relative to the CWD. If that CWD is
+# /home/ubuntu, the krishna user cannot traverse it and the import dies with
+# EACCES. Anchor every step in $APP, which krishna owns.
+cd "$APP"
+
 SHAPE="${1:?usage: install-service.sh <a1|micro>}"
 echo "$SHAPE" | sudo tee /etc/krishna-gpt/shape >/dev/null
 say "shape recorded: $SHAPE"
@@ -13,7 +18,7 @@ say "shape recorded: $SHAPE"
 # force=True is deliberate: a non-empty store must never be trusted, because the
 # repo's committed index holds vectors built before English was embedded.
 say "building vector index (forced)"
-sudo -u krishna env KRISHNA_CHROMA_DIR="$STATE/chroma" \
+sudo -u krishna env -C "$APP" HOME="$APP" KRISHNA_CHROMA_DIR="$STATE/chroma" \
   "$APP/.venv/bin/python" - <<'PY'
 import sys
 sys.path.insert(0, "/opt/krishna-gpt")

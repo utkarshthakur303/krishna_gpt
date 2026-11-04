@@ -24,7 +24,7 @@ done
 
 hdr "2. retrieval is grounded (not silently empty)"
 probe=$($SSHC ubuntu@"$KRISHNA_HOST" \
-  'sudo -u krishna env KRISHNA_CHROMA_DIR=/var/lib/krishna-gpt/chroma \
+  'sudo -u krishna env -C /opt/krishna-gpt HOME=/opt/krishna-gpt KRISHNA_CHROMA_DIR=/var/lib/krishna-gpt/chroma \
    /opt/krishna-gpt/.venv/bin/python -c "
 import sys; sys.path.insert(0,\"/opt/krishna-gpt\")
 from services.vector_store import get_relevant_passages as g
@@ -34,7 +34,7 @@ else bad "retrieval returned nothing usable: '$probe'"; fi
 
 hdr "3. heartbeat (event loop alive)"
 age=$($SSHC ubuntu@"$KRISHNA_HOST" \
-  'test -f /var/lib/krishna-gpt/heartbeat && echo $(( $(date +%s) - $(stat -c %Y /var/lib/krishna-gpt/heartbeat) ))' 2>/dev/null)
+  'sudo test -f /var/lib/krishna-gpt/heartbeat && echo $(( $(date +%s) - $(sudo stat -c %Y /var/lib/krishna-gpt/heartbeat) ))' 2>/dev/null)
 if [ -n "$age" ] && [ "$age" -lt 300 ]; then ok "heartbeat ${age}s old"
 else bad "heartbeat missing or stale (${age:-none})"; fi
 

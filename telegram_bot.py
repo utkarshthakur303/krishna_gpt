@@ -42,6 +42,9 @@ from pathlib import Path                             # noqa: E402
 from services.retrieval import get_relevant_passages  # noqa: E402
 from services.llm_gemini import generate_response, is_quota_error  # noqa: E402
 from services.ratelimit import RateLimiter            # noqa: E402
+from services.conversation import (                   # noqa: E402
+    classify_intent, detect_language, should_retrieve, is_crisis,
+)
 
 # ── Request limiting ───────────────────────────────────────────────────────────
 # The bot is public: anyone who finds it spends the same free-tier Gemini quota.
@@ -79,8 +82,19 @@ async def heartbeat_loop() -> None:
         await asyncio.sleep(_HEARTBEAT_SECONDS)
 
 
+_HEARTBEAT_TASK = None
+
+
 async def _post_init(application) -> None:
-    application.create_task(heartbeat_loop())
+    # Own the task directly: Application.create_task before the app is running
+    # warns that it will not be awaited, and this loop runs until cancelled.
+    global _HEARTBEAT_TASK
+    _HEARTBEAT_TASK = asyncio.create_task(heartbeat_loop())
+
+
+async def _post_shutdown(application) -> None:
+    if _HEARTBEAT_TASK is not None:
+        _HEARTBEAT_TASK.cancel()
 
 
 
@@ -131,12 +145,26 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     except Exception as e:
         logger.warning("Could not send typing indicator: %s", e)
 
-    try:
-        # 1. Retrieve relevant Gita passages via ChromaDB
-        scripture_context = get_relevant_passages(user_message, k=2)
+    # Decide what kind of message this is BEFORE touching the vector store.
+    # Retrieval on a greeting returns the nearest neighbour to "hi", which is
+    # noise (Chapter 18.74, Sanjaya's closing narration), and the model then
+    # dutifully preaches it back.
+    intent = classify_intent(user_message)
+    language = detect_language(user_message)
+    crisis = is_crisis(user_message)
+    logger.info("user=%s intent=%s language=%s crisis=%s",
+                user_id, intent.value, language.value, crisis)
 
-        # 2. Generate Krishna's response via Gemini
-        reply = await generate_response(user_message, scripture_context)
+    try:
+        scripture_context = ""
+        if should_retrieve(user_message):
+            # k=1: get_relevant_passages only ever reads the first match.
+            scripture_context = get_relevant_passages(user_message, k=1)
+
+        reply = await generate_response(
+            user_message, scripture_context,
+            language=language, intent=intent, crisis=crisis,
+        )
 
         import re
         messages = re.findall(r'\[MSG\d+\]\s*(.*?)(?=\n\[MSG\d+\]|\Z)', reply, re.DOTALL)
@@ -180,6 +208,7 @@ def main() -> None:
     app = (Application.builder()
            .token(TELEGRAM_BOT_TOKEN)
            .post_init(_post_init)
+           .post_shutdown(_post_shutdown)
            .build())
 
     app.add_handler(CommandHandler("start", start))

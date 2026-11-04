@@ -44,7 +44,7 @@ alert() {                                          # $1 = symptom key, $2 = text
 # ── 1. Is the host reachable at all? ──────────────────────────────────────────
 AGE=$(ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
         -o BatchMode=yes "ubuntu@$HOST" \
-        'test -f /var/lib/krishna-gpt/heartbeat && echo $(( $(date +%s) - $(stat -c %Y /var/lib/krishna-gpt/heartbeat) ))' 2>/dev/null)
+        'sudo test -f /var/lib/krishna-gpt/heartbeat && echo $(( $(date +%s) - $(sudo stat -c %Y /var/lib/krishna-gpt/heartbeat) ))' 2>/dev/null)
 
 if [ -z "$AGE" ]; then
   alert unreachable "host $HOST is unreachable or has no heartbeat file (instance stopped, reclaimed, or network down)"
