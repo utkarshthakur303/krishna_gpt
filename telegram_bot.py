@@ -36,8 +36,28 @@ logger = logging.getLogger(__name__)
 
 # ── Import Krishna GPT services ────────────────────────────────────────────────
 # These are imported after load_dotenv so GOOGLE_API_KEY is already in env
+from pathlib import Path                             # noqa: E402
+
 from services.retrieval import get_relevant_passages  # noqa: E402
-from services.llm_gemini import generate_response     # noqa: E402
+from services.llm_gemini import generate_response, is_quota_error  # noqa: E402
+from services.ratelimit import RateLimiter            # noqa: E402
+
+# ── Request limiting ───────────────────────────────────────────────────────────
+# The bot is public: anyone who finds it spends the same free-tier Gemini quota.
+_STATE_DIR = Path(os.getenv("KRISHNA_STATE_DIR",
+                            Path(__file__).resolve().parent / ".state"))
+_LIMITER = RateLimiter(
+    _STATE_DIR / "ratelimit.json",
+    daily_cap=int(os.getenv("KRISHNA_DAILY_CAP", "200")),
+    per_user_per_min=int(os.getenv("KRISHNA_PER_USER_PER_MIN", "4")),
+)
+
+_RESTING = (
+    "\U0001FA94 Krishna is resting now \u2014 today's words are spent.\n\n"
+    "Return tomorrow, dear one, and I shall be here."
+)
+_SLOW_DOWN = "\U0001F33F Breathe with me a moment, dear one. Then speak again."
+
 
 
 # ── Handlers ───────────────────────────────────────────────────────────────────
@@ -68,6 +88,15 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     """Handle any text message: retrieve Gita context and generate a reply."""
     user_message = update.message.text.strip()
     if not user_message:
+        return
+
+    user_id = update.effective_user.id if update.effective_user else 0
+    allowed, reason = _LIMITER.check(user_id)
+    if not allowed:
+        logger.info("rate-limited user=%s reason=%s", user_id, reason)
+        await update.message.reply_text(
+            _RESTING if "daily" in reason else _SLOW_DOWN
+        )
         return
 
     # Show a typing indicator while processing
@@ -104,10 +133,18 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         else:
             await update.message.reply_text(reply)
 
+        _LIMITER.record(user_id)
+
     except Exception as exc:
+        # A quota or rate limit cannot be fixed by restarting, so report it and
+        # stay up instead of letting systemd crash-loop.
+        if is_quota_error(exc):
+            logger.warning("Gemini quota/rate limit reached: %s", exc)
+            await update.message.reply_text(_RESTING)
+            return
         logger.error("Error generating response: %s", exc, exc_info=True)
         await update.message.reply_text(
-            "🙏 Forgive me, dear one — I encountered a difficulty. "
+            "\U0001F64F Forgive me, dear one \u2014 I encountered a difficulty. "
             "Please try again in a moment."
         )
 
