@@ -4,6 +4,8 @@ LLM service — Google Gemini Native API.
 
 import os
 import asyncio
+import logging
+import time
 from functools import partial
 from dotenv import load_dotenv
 
@@ -12,6 +14,8 @@ from google import genai
 from google.genai import types
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 # ── API key ────────────────────────────────────────────────────────────────────
 _API_KEY = os.getenv("GOOGLE_API_KEY")
@@ -34,6 +38,25 @@ def is_quota_error(exc: BaseException) -> bool:
     """True when the failure is a rate/quota limit rather than a real fault."""
     text = f"{type(exc).__name__} {exc}".lower()
     return any(marker in text for marker in _QUOTA_MARKERS)
+
+
+# Observed live: 503 UNAVAILABLE "This model is currently experiencing high
+# demand." Temporary, and usually gone on the next attempt -- unlike a spent
+# quota, which no amount of retrying will fix.
+_TRANSIENT_MARKERS = (
+    "503", "unavailable", "high demand", "500", "internal error",
+    "504", "deadline exceeded", "timeout", "temporarily",
+)
+_MAX_ATTEMPTS = 3
+_RETRY_SLEEP = 1.5
+
+
+def is_transient_error(exc: BaseException) -> bool:
+    """True for a temporary upstream failure worth retrying."""
+    if is_quota_error(exc):
+        return False
+    text = f"{type(exc).__name__} {exc}".lower()
+    return any(marker in text for marker in _TRANSIENT_MARKERS)
 
 from services.conversation import Intent, Language   # noqa: E402
 
@@ -155,20 +178,36 @@ _client = genai.Client(api_key=_API_KEY)
 
 def _sync_generate(user_message: str, scripture_context: str,
                    language: Language, intent: Intent, crisis: bool) -> str:
-    """Synchronous Gemini call — run inside a thread executor."""
-    response = _client.models.generate_content(
-        model=_MODEL,
-        contents=build_user_prompt(user_message, scripture_context),
-        config=types.GenerateContentConfig(
-            system_instruction=build_system_prompt(language, intent, crisis),
-            # Light exchanges should not be florid; real guidance can breathe.
-            temperature=0.6 if intent is not Intent.SUBSTANTIVE else 0.85,
-        ),
-    )
-    text = response.text
-    if not text:
-        raise RuntimeError("Gemini returned an empty response.")
-    return text.strip()
+    """Synchronous Gemini call with retry on transient upstream failures."""
+    system_instruction = build_system_prompt(language, intent, crisis)
+    contents = build_user_prompt(user_message, scripture_context)
+    # Light exchanges should not be florid; real guidance can breathe.
+    temperature = 0.6 if intent is not Intent.SUBSTANTIVE else 0.85
+
+    last: BaseException | None = None
+    for attempt in range(1, _MAX_ATTEMPTS + 1):
+        try:
+            response = _client.models.generate_content(
+                model=_MODEL,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    temperature=temperature,
+                ),
+            )
+            text = response.text
+            if not text:
+                raise RuntimeError("Gemini returned an empty response.")
+            return text.strip()
+        except BaseException as exc:          # noqa: BLE001
+            last = exc
+            if attempt >= _MAX_ATTEMPTS or not is_transient_error(exc):
+                raise
+            logger.warning("Gemini transient failure (attempt %d/%d): %s",
+                           attempt, _MAX_ATTEMPTS, exc)
+            if _RETRY_SLEEP:
+                time.sleep(_RETRY_SLEEP * attempt)
+    raise last        # pragma: no cover - loop always returns or raises
 
 
 async def generate_response(user_message: str,
