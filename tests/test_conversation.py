@@ -89,3 +89,27 @@ def test_crisis_language_is_flagged():
     assert is_crisis("i want to kill myself") is True
     assert is_crisis("i dont want to live anymore") is True
     assert is_crisis("i feel a bit sad today") is False
+
+
+# ── regression: Hindi/Hinglish forms of address must not force substance ──────
+@pytest.mark.parametrize("text,expected", [
+    ("thanks bhai",        Intent.GRATITUDE),
+    ("thank you yaar",     Intent.GRATITUDE),
+    ("dhanyavad prabhu",   Intent.GRATITUDE),
+    ("hi bhai",            Intent.GREETING),
+    ("namaste ji",         Intent.GREETING),
+    ("hello kanha",        Intent.GREETING),
+    ("ok yaar",            Intent.SMALLTALK),
+    ("bye dost",           Intent.FAREWELL),
+    ("thanks boss",        Intent.GRATITUDE),
+])
+def test_address_terms_do_not_make_a_message_substantive(text, expected):
+    """Found live: "thanks bhai" was classified substantive and drew a verse,
+    because `bhai` belonged to no vocabulary."""
+    assert classify_intent(text) is expected
+    assert should_retrieve(text) is False
+
+
+def test_address_terms_still_signal_hinglish():
+    """`bhai` must stay a language marker even though it carries no intent."""
+    assert detect_language("thanks bhai") is Language.HINGLISH

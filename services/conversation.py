@@ -84,6 +84,11 @@ _GENERIC = {
     "so", "very", "much", "please", "pls", "plz", "dear", "sir", "madam",
     "bro", "bruh", "na", "ne", "ka", "ki", "ke", "se", "par", "bhi", "hi5",
     "s", "m", "t", "re", "ve", "ll", "d",
+    # Forms of address. These carry no intent of their own: "thanks bhai" is
+    # gratitude, not a request for scripture. They remain language markers.
+    "bhai", "bhaiya", "yaar", "yar", "ji", "dost", "boss", "dude", "mate",
+    "prabhu", "bhagwan", "kanha", "kanhaiya", "murari", "madhav", "keshav",
+    "guruji", "maharaj", "beta", "friend", "buddy",
 }
 
 # Presence of any of these means the message carries real weight, however short.
