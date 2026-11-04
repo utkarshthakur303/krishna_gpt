@@ -30,4 +30,4 @@ deploy/oci-env.sh
 
 # Real test suite must never be ignored
 !tests/
-!tests/**
+!tests/*.py
