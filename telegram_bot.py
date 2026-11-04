@@ -8,6 +8,7 @@ import os
 import asyncio
 import logging
 import datetime as dt
+import re
 
 from dotenv import load_dotenv
 from telegram import Update
@@ -44,6 +45,7 @@ from services.llm_gemini import generate_response, is_quota_error  # noqa: E402
 from services.ratelimit import RateLimiter            # noqa: E402
 from services.conversation import (                   # noqa: E402
     classify_intent, detect_language, should_retrieve, is_crisis,
+    CRISIS_HELP_TEXT,
 )
 
 # ── Request limiting ───────────────────────────────────────────────────────────
@@ -61,6 +63,22 @@ _RESTING = (
     "Return tomorrow, dear one, and I shall be here."
 )
 _SLOW_DOWN = "\U0001F33F Breathe with me a moment, dear one. Then speak again."
+
+_DIFFICULTY = ("\U0001F64F Forgive me, dear one \u2014 I encountered a difficulty. "
+               "Please try again in a moment.")
+
+# A per-minute rate limit and a spent daily quota both arrive as HTTP 429, but
+# telling someone the day is over when the limit clears in 60 seconds is simply
+# wrong.
+_PER_MINUTE_MARKERS = ("per minute", "perminute", "requests per minute",
+                       "rpm", "retry in", "retrydelay", "retry_delay")
+
+
+def _rest_message(exc: BaseException) -> str:
+    text = f"{exc}".lower()
+    if any(m in text for m in _PER_MINUTE_MARKERS):
+        return _SLOW_DOWN
+    return _RESTING
 
 # ── Heartbeat ──────────────────────────────────────────────────────────────────
 # An off-box watchdog reads this file. It is written from inside the event loop
@@ -122,83 +140,145 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     )
 
 
-async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle any text message: retrieve Gita context and generate a reply."""
-    user_message = update.message.text.strip()
-    if not user_message:
-        return
+TELEGRAM_LIMIT = 4096
+_STAGGER_SECONDS = 2.5
 
+# Tolerant of markdown bold, stray spaces, lowercase, and a missing number --
+# all shapes Gemini actually emits. Previously a near-miss leaked the literal
+# string "[MSG2]" to the user, or silently dropped the preamble.
+_MSG_TAG = re.compile(r"\**\[\s*MSG\s*\d*\s*\]\**", re.IGNORECASE)
+
+
+def _chunk(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:
+    """Split on a boundary Telegram will accept; never lose characters."""
+    out: list[str] = []
+    while len(text) > limit:
+        cut = text.rfind("\n", 0, limit)
+        if cut <= 0:
+            cut = text.rfind(" ", 0, limit)
+        if cut <= 0:
+            cut = limit
+        out.append(text[:cut].strip())
+        text = text[cut:].strip()
+    if text.strip():
+        out.append(text.strip())
+    return out
+
+
+def split_messages(raw: str) -> list[str]:
+    """Turn the model's reply into messages that are safe to send."""
+    if not raw or not raw.strip():
+        return []
+    pieces = [piece.strip() for piece in _MSG_TAG.split(raw)]
+    messages: list[str] = []
+    for piece in pieces:
+        if piece:
+            messages.extend(_chunk(piece))
+    return messages
+
+
+async def _send_all(message, parts: list[str], chat_action) -> None:
+    """Send each part, staggered. A failure part-way must not lose the rest."""
+    for index, part in enumerate(parts):
+        if index:
+            try:
+                await chat_action()
+            except Exception:
+                pass
+            if _STAGGER_SECONDS:
+                await asyncio.sleep(_STAGGER_SECONDS)
+        await message.reply_text(part)
+
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle any text message: classify, retrieve if warranted, reply."""
+    # PTB dispatches on effective_message, so update.message is None for an
+    # edited message or a channel post. Reading .text blindly raised
+    # AttributeError and the user got silence.
+    message = update.effective_message
+    if message is None or not (message.text or "").strip():
+        return
+    user_message = message.text.strip()
     user_id = update.effective_user.id if update.effective_user else 0
-    allowed, reason = _LIMITER.check(user_id)
+
+    # Everything below is inside the guard: a limiter fault must not take the
+    # bot down for the rest of the UTC day.
+    try:
+        allowed, reason = _LIMITER.check(user_id)
+    except Exception as exc:
+        logger.warning("rate-limit check failed, allowing through: %s", exc)
+        allowed, reason = True, ""
+
     if not allowed:
         logger.info("rate-limited user=%s reason=%s", user_id, reason)
-        await update.message.reply_text(
-            _RESTING if "daily" in reason else _SLOW_DOWN
-        )
+        try:
+            await message.reply_text(
+                _RESTING if "daily" in reason else _SLOW_DOWN)
+        except Exception as exc:
+            logger.warning("could not deliver limit notice: %s", exc)
         return
 
-    # Show a typing indicator while processing
-    try:
-        await context.bot.send_chat_action(
-            chat_id=update.effective_chat.id, action="typing"
-        )
-    except Exception as e:
-        logger.warning("Could not send typing indicator: %s", e)
-
-    # Decide what kind of message this is BEFORE touching the vector store.
-    # Retrieval on a greeting returns the nearest neighbour to "hi", which is
-    # noise (Chapter 18.74, Sanjaya's closing narration), and the model then
-    # dutifully preaches it back.
     intent = classify_intent(user_message)
     language = detect_language(user_message)
     crisis = is_crisis(user_message)
     logger.info("user=%s intent=%s language=%s crisis=%s",
                 user_id, intent.value, language.value, crisis)
 
+    async def _typing():
+        await context.bot.send_chat_action(
+            chat_id=update.effective_chat.id, action="typing")
+
+    try:
+        await _typing()
+    except Exception as exc:
+        logger.warning("Could not send typing indicator: %s", exc)
+
+    generated = False
     try:
         scripture_context = ""
         if should_retrieve(user_message):
-            # k=1: get_relevant_passages only ever reads the first match.
             scripture_context = get_relevant_passages(user_message, k=1)
 
         reply = await generate_response(
             user_message, scripture_context,
             language=language, intent=intent, crisis=crisis,
         )
+        generated = True
 
-        import re
-        messages = re.findall(r'\[MSG\d+\]\s*(.*?)(?=\n\[MSG\d+\]|\Z)', reply, re.DOTALL)
-        
-        if messages:
-            for i, msg in enumerate(messages):
-                msg = msg.strip()
-                if msg:
-                    if i > 0:
-                        try:
-                            await context.bot.send_chat_action(
-                                chat_id=update.effective_chat.id, action="typing"
-                            )
-                        except Exception:
-                            pass
-                        await asyncio.sleep(2.5)  # Staggered delay to simulate texting
-                    await update.message.reply_text(msg)
-        else:
-            await update.message.reply_text(reply)
-
-        _LIMITER.record(user_id)
+        parts = split_messages(reply)
+        if not parts:
+            logger.warning("model produced no sendable text for user=%s", user_id)
+            parts = [_DIFFICULTY]
+        await _send_all(message, parts, _typing)
 
     except Exception as exc:
-        # A quota or rate limit cannot be fixed by restarting, so report it and
-        # stay up instead of letting systemd crash-loop.
         if is_quota_error(exc):
             logger.warning("Gemini quota/rate limit reached: %s", exc)
-            await update.message.reply_text(_RESTING)
-            return
-        logger.error("Error generating response: %s", exc, exc_info=True)
-        await update.message.reply_text(
-            "\U0001F64F Forgive me, dear one \u2014 I encountered a difficulty. "
-            "Please try again in a moment."
-        )
+            await _safe_reply(message, _rest_message(exc))
+        else:
+            logger.error("Error generating response: %s", exc, exc_info=True)
+            await _safe_reply(message, _DIFFICULTY)
+    finally:
+        # The helpline lives in CODE, not only in the prompt: Gemini's safety
+        # filter blocks suicidal content, so the one user who must not be
+        # failed is the one most likely to get an apology instead.
+        if crisis:
+            await _safe_reply(message, CRISIS_HELP_TEXT)
+        # Gemini was already paid for once generation succeeded, even if a
+        # later send failed, so charge it.
+        if generated:
+            try:
+                _LIMITER.record(user_id)
+            except Exception as exc:
+                logger.warning("could not record request: %s", exc)
+
+
+async def _safe_reply(message, text: str) -> None:
+    """Deliver text, swallowing transport errors so cleanup always completes."""
+    try:
+        await message.reply_text(text)
+    except Exception as exc:
+        logger.warning("could not deliver message: %s", exc)
 
 
 # ── Main ───────────────────────────────────────────────────────────────────────
@@ -207,10 +287,20 @@ def main() -> None:
     """Start the bot using long-polling."""
     app = (Application.builder()
            .token(TELEGRAM_BOT_TOKEN)
+           # Default is max_concurrent_updates=1, so a single slow Gemini call
+           # blocks every other user. Bounded at 4: enough that one hang does
+           # not stall the bot, small enough that the daily budget cannot
+           # overshoot by much between check() and record().
+           .concurrent_updates(4)
            .post_init(_post_init)
            .post_shutdown(_post_shutdown)
            .build())
 
+    async def _on_error(update, context) -> None:
+        logger.error("unhandled error while processing an update: %s",
+                     context.error, exc_info=context.error)
+
+    app.add_error_handler(_on_error)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))

@@ -27,6 +27,9 @@ except ImportError:
     sys.exit("oci SDK not installed: pip install oci")
 
 INTERVAL = int(os.getenv("KRISHNA_HUNT_INTERVAL", "300"))   # seconds
+# Single-shot: a systemd timer re-runs us, so the oci SDK's ~150MB is
+# only resident for a few seconds on a 952MB box.
+ONCE = os.getenv("KRISHNA_HUNT_ONCE", "1") == "1"
 SHAPE = "VM.Standard.A1.Flex"
 OCPUS = 1
 MEM_GB = 2
@@ -106,6 +109,8 @@ def main() -> int:
         except Exception as exc:
             log.warning("attempt %d: unexpected %s: %s", attempt, type(exc).__name__, exc)
             wait = INTERVAL
+        if ONCE:
+            return 1
         time.sleep(wait)
 
 

@@ -1,0 +1,15 @@
+[Unit]
+Description=Krishna GPT A1 capacity hunter (one attempt per run)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=/etc/krishna-gpt/krishna.env
+Environment=KRISHNA_HUNT_ONCE=1
+Environment=KRISHNA_A1_IMAGE=PLACEHOLDER_IMAGE
+Environment=KRISHNA_SSH_PUBKEY=PLACEHOLDER_PUBKEY
+ExecStart=/opt/krishna-hunter/.venv/bin/python /opt/krishna-gpt/deploy/hunt_a1_instance_principal.py
+# Never let a failed hunt look like a broken machine
+SuccessExitStatus=0 1

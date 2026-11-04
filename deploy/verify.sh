@@ -27,9 +27,13 @@ probe=$($SSHC ubuntu@"$KRISHNA_HOST" \
   'sudo -u krishna env -C /opt/krishna-gpt HOME=/opt/krishna-gpt KRISHNA_CHROMA_DIR=/var/lib/krishna-gpt/chroma \
    /opt/krishna-gpt/.venv/bin/python -c "
 import sys; sys.path.insert(0,\"/opt/krishna-gpt\")
-from services.vector_store import get_relevant_passages as g
+from services.vector_store import get_relevant_passages as g, index_ready
+print(\"index_ready=\" + str(index_ready()))
 print(g(\"I am afraid of death\",k=1).replace(chr(10),\" | \")[:140])"' 2>/dev/null)
-if printf '%s' "$probe" | grep -q 'English:'; then ok "retrieval: ${probe:0:90}"
+if printf '%s' "$probe" | grep -q 'index_ready=False'; then
+  bad "index is NOT ready - the bot is running without scripture grounding"
+elif printf '%s' "$probe" | grep -q 'English:'; then
+  ok "retrieval grounded: $(printf '%s' "$probe" | tail -1 | cut -c1-80)"
 else bad "retrieval returned nothing usable: '$probe'"; fi
 
 hdr "3. heartbeat (event loop alive)"

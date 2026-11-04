@@ -4,6 +4,7 @@ LLM service — Google Gemini Native API.
 
 import os
 import asyncio
+import re
 import logging
 import time
 from functools import partial
@@ -43,20 +44,33 @@ def is_quota_error(exc: BaseException) -> bool:
 # Observed live: 503 UNAVAILABLE "This model is currently experiencing high
 # demand." Temporary, and usually gone on the next attempt -- unlike a spent
 # quota, which no amount of retrying will fix.
-_TRANSIENT_MARKERS = (
-    "503", "unavailable", "high demand", "500", "internal error",
-    "504", "deadline exceeded", "timeout", "temporarily",
+# Phrases that indicate a temporary upstream failure when no status code is
+# present (e.g. a bare TimeoutError).
+_TRANSIENT_PHRASES = (
+    "unavailable", "high demand", "deadline exceeded", "timeout",
+    "timed out", "temporarily", "internal error", "try again later",
 )
+# Matched as a status code with word boundaries so a token count like "1500"
+# cannot masquerade as a 500.
+_STATUS = re.compile(r"\b([45]\d\d)\b")
 _MAX_ATTEMPTS = 3
 _RETRY_SLEEP = 1.5
+_REQUEST_TIMEOUT_MS = int(os.getenv("KRISHNA_GEMINI_TIMEOUT_MS", "45000"))
 
 
 def is_transient_error(exc: BaseException) -> bool:
-    """True for a temporary upstream failure worth retrying."""
+    """True for a temporary upstream failure worth retrying.
+
+    The first status code in the message decides: a 4xx is our fault and will
+    fail identically on retry, a 5xx is theirs and usually will not.
+    """
     if is_quota_error(exc):
         return False
     text = f"{type(exc).__name__} {exc}".lower()
-    return any(marker in text for marker in _TRANSIENT_MARKERS)
+    match = _STATUS.search(text)
+    if match:
+        return match.group(1).startswith("5")
+    return any(phrase in text for phrase in _TRANSIENT_PHRASES)
 
 from services.conversation import Intent, Language   # noqa: E402
 
@@ -137,6 +151,18 @@ Do NOT reply in English. Do NOT transliterate into Roman letters.
 """,
 }
 
+_SHAPE_CRISIS = """
+## THE SHAPE OF THIS REPLY
+Reply as ONE short message, or at most two short sentences. Do NOT use [MSG]
+tags. Do NOT quote scripture, a chapter, or a verse. Do NOT end with an emoji
+flourish. Do not analyse them, do not reframe their pain into a lesson, and do
+not say anything that sounds like a lesson.
+
+Speak plainly, as someone who does not want them to go. Acknowledge what they
+said. Keep it short and human. Real-world help is appended automatically after
+your message, so you do not need to list phone numbers yourself.
+"""
+
 _CRISIS_RULE = """
 ## THIS PERSON MAY BE IN DANGER
 Their words suggest they may be thinking of ending their life or harming
@@ -156,12 +182,25 @@ def build_system_prompt(language: Language = Language.ENGLISH,
     """Assemble the system prompt for this particular message."""
     light = intent in (Intent.GREETING, Intent.GRATITUDE,
                        Intent.FAREWELL, Intent.SMALLTALK)
-    parts = [_PERSONA,
-             _SHAPE_LIGHT if light else _SHAPE_SUBSTANTIVE,
+    if crisis:
+        shape = _SHAPE_CRISIS            # overrides both other shapes
+    elif light:
+        shape = _SHAPE_LIGHT
+    else:
+        shape = _SHAPE_SUBSTANTIVE
+
+    parts = [_PERSONA, shape,
              _LANGUAGE_RULES.get(language, _LANGUAGE_RULES[Language.ENGLISH])]
     if crisis:
         parts.append(_CRISIS_RULE)
     return "\n".join(parts)
+
+
+def temperature_for(intent: Intent, crisis: bool = False) -> float:
+    """A crisis needs reliable wording, not creative wording."""
+    if crisis:
+        return 0.3
+    return 0.85 if intent is Intent.SUBSTANTIVE else 0.6
 
 
 def build_user_prompt(user_message: str, scripture_context: str = "") -> str:
@@ -181,8 +220,7 @@ def _sync_generate(user_message: str, scripture_context: str,
     """Synchronous Gemini call with retry on transient upstream failures."""
     system_instruction = build_system_prompt(language, intent, crisis)
     contents = build_user_prompt(user_message, scripture_context)
-    # Light exchanges should not be florid; real guidance can breathe.
-    temperature = 0.6 if intent is not Intent.SUBSTANTIVE else 0.85
+    temperature = temperature_for(intent, crisis)
 
     last: BaseException | None = None
     for attempt in range(1, _MAX_ATTEMPTS + 1):
@@ -193,6 +231,8 @@ def _sync_generate(user_message: str, scripture_context: str,
                 config=types.GenerateContentConfig(
                     system_instruction=system_instruction,
                     temperature=temperature,
+                    http_options=types.HttpOptions(
+                        timeout=_REQUEST_TIMEOUT_MS),
                 ),
             )
             text = response.text
@@ -216,7 +256,7 @@ async def generate_response(user_message: str,
                             intent: Intent = Intent.SUBSTANTIVE,
                             crisis: bool = False) -> str:
     """Call Gemini asynchronously and return Krishna's reply."""
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
         None,
         partial(_sync_generate, user_message, scripture_context,

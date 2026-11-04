@@ -12,6 +12,7 @@ missing or corrupt file must never take the bot down.
 
 import json
 import logging
+import os
 import time
 import datetime as dt
 from pathlib import Path
@@ -42,7 +43,18 @@ class RateLimiter:
                 state = json.load(f)
             if not isinstance(state, dict) or "date" not in state:
                 raise ValueError("unexpected shape")
-            state.setdefault("count", 0)
+            # Validate the TYPE, not just presence: a null or string count got
+            # through and then raised TypeError on every single message until
+            # UTC midnight, which is the opposite of failing open.
+            count = state.get("count", 0)
+            if isinstance(count, bool) or not isinstance(count, int):
+                logger.warning("rate-limit count was %r; resetting to 0", count)
+                count = 0
+            if count < 0:
+                count = 0
+            state["count"] = count
+            if not isinstance(state.get("date"), str):
+                raise ValueError("bad date")
             return state
         except FileNotFoundError:
             return {"date": _today(), "count": 0}
@@ -54,7 +66,7 @@ class RateLimiter:
     def _save(self) -> None:
         try:
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.state_path.with_suffix(".tmp")
+            tmp = self.state_path.with_suffix(f".{os.getpid()}.tmp")
             with tmp.open("w", encoding="utf-8") as f:
                 json.dump(self._state, f)
             tmp.replace(self.state_path)

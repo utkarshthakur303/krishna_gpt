@@ -11,6 +11,11 @@ WorkingDirectory=/opt/krishna-gpt
 EnvironmentFile=/etc/krishna-gpt/krishna.env
 Environment=KRISHNA_CHROMA_DIR=/var/lib/krishna-gpt/chroma
 Environment=KRISHNA_STATE_DIR=/var/lib/krishna-gpt
+# HOME decides where chromadb caches the ONNX MiniLM model. Under
+# ProtectSystem=strict only /var/lib/krishna-gpt is writable, so pointing HOME
+# at /opt would make a cache re-download hit EROFS -> import fails -> with
+# Restart=always this becomes a permanent 10-second crash loop.
+Environment=HOME=/var/lib/krishna-gpt
 ExecStart=/opt/krishna-gpt/.venv/bin/python /opt/krishna-gpt/telegram_bot.py
 Restart=always
 RestartSec=10

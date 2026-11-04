@@ -1,0 +1,11 @@
+[Unit]
+Description=Hunt for Oracle A1 capacity every 10 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+RandomizedDelaySec=120
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -14,6 +14,7 @@ class _Msg:
 class _Update:
     def __init__(self, text, uid=42):
         self.message = _Msg(text)
+        self.effective_message = self.message
         self.effective_user = types.SimpleNamespace(id=uid)
         self.effective_chat = types.SimpleNamespace(id=uid)
 

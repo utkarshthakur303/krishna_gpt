@@ -66,14 +66,14 @@ _GRATITUDE = {
 
 _FAREWELL = {
     "bye", "byee", "goodbye", "goodnight", "gn", "cya", "ciao", "later",
-    "alvida", "milenge", "namaskaar", "night", "sleep", "rest",
+    "alvida", "milenge", "namaskaar",   # NOT sleep/rest/night: "no sleep" is distress
 }
 
 _FILLER = {
     "ok", "okay", "okey", "oki", "k", "kk", "hmm", "hm", "hmmm", "yes", "yeah",
     "yep", "ya", "yup", "no", "nope", "nah", "sure", "cool", "nice", "great",
     "awesome", "lol", "haha", "hehe", "haan", "han", "ji", "right", "true",
-    "fine", "alright", "wow", "oh", "ah", "achha",
+    "fine", "alright", "wow", "oh", "ah", "achha", "worries", "quiet", "problem",
 }
 
 # Tokens that carry no intent of their own.
@@ -88,7 +88,7 @@ _GENERIC = {
     # gratitude, not a request for scripture. They remain language markers.
     "bhai", "bhaiya", "yaar", "yar", "ji", "dost", "boss", "dude", "mate",
     "prabhu", "bhagwan", "kanha", "kanhaiya", "murari", "madhav", "keshav",
-    "guruji", "maharaj", "beta", "friend", "buddy",
+    "guruji", "maharaj", "beta", "friend", "buddy", "god", "why", "bless",
 }
 
 # Presence of any of these means the message carries real weight, however short.
@@ -101,20 +101,51 @@ _EMOTION = {
     "cheated", "failure", "failed", "failing", "death", "dying", "die", "grief",
     "grieving", "mourning", "suffering", "suffer", "struggling", "struggle",
     "worried", "worry", "stress", "stressed", "tension", "overwhelmed",
-    "purpose", "meaning", "duty", "dharma", "karma", "moksha", "soul", "god",
-    "why", "doubt", "doubts", "help", "lost", "crying", "cry", "tears",
+    "purpose", "meaning", "god",
+    "doubt", "doubts", "lost", "crying", "cry", "tears",
     "dard", "dukh", "pareshan", "akela", "rona", "takleef", "ghabrahat",
 }
 
 _CRISIS_PATTERNS = [
+    # --- English: allow gerunds/inflections, not just the bare verb ---
     r"\bkill(ing)?\s+my\s*self\b", r"\bkill\s+me\b",
-    r"\bend\s+(my|it)\s+(life|all)\b", r"\btake\s+my\s+own\s+life\b",
-    r"\b(don'?t|dont|do\s+not|no\s+longer)\s+want\s+to\s+live\b",
-    r"\bno\s+(reason|point)\s+(to|in)\s+liv", r"\bbetter\s+off\s+dead\b",
-    r"\bsuicid", r"\bself\s*harm\b", r"\bhurt\s+my\s*self\b",
+    r"\bend(ing)?\s+(my\s+life|it\s+all|my\s+own\s+life)\b",
+    r"\btak(e|ing)\s+my\s+own\s+life\b",
+    r"\b(don'?t|dont|do\s+not|no\s+longer|never)\s+want\s+to\s+live\b",
+    r"\bno\s+(reason|point)\s+(to|in|of)\s+liv",
+    r"\b(what'?s|whats)\s+the\s+point\s+of\s+liv",
+    r"\bnothing\s+to\s+live\s+for\b",
+    r"\bbetter\s+off\s+dead\b", r"\bsuicid",
+    r"\bself[\s-]*harm", r"\bharm(ing)?\s+my\s*self\b",
+    r"\bhurt(ing)?\s+my\s*self\b", r"\bcut(ting)?\s+my\s*self\b",
     r"\bwant\s+to\s+die\b", r"\bwish\s+i\s+(was|were)\s+dead\b",
-    r"\bmarna\s+chahta", r"\bjeena\s+nahi", r"\bkhudkhushi\b", r"\batmahatya\b",
+    r"\bhang\s+my\s*self\b", r"\bjump\s+off\b", r"\boverdos",
+    r"\bpills\s+ready\b", r"\btak(e|ing)\s+all\s+the\s+pills\b",
+    r"\b(don'?t|dont|do\s+not)\s+want\s+to\s+wake\s+up\b",
+    r"\bwant\s+it\s+(all\s+)?to\s+stop\b",
+    r"\bgive\s+up\s+on\s+life\b", r"\bdisappear\s+forever\b",
+    # --- Romanised Hindi: masculine AND feminine forms ---
+    r"\bmar(na|ne)\s+(hai|chahta|chahti|ka\s+man)\b",
+    r"\bmar\s+(jaana|jana|jaaun|jau)\b",
+    r"\bjeena\s+nahi", r"\bjina\s+nahi", r"\bzindagi\s+khatam\b",
+    r"\bkhud\s*k(h)?ushi\b", r"\batma\s*hatya\b",
+    r"\bkhud\s+ko\s+(khatam|maar)\b",
+    # --- Devanagari ---
+    r"मरना\s*चाह", r"मर\s*जाऊ", r"जीना\s*नहीं", r"जीने\s*का\s*मन\s*नहीं",
+    r"आत्महत्या", r"ख़ुदकुशी", r"खुदकुशी",
+    r"खुद\s*को\s*(ख़त्म|खत्म|मार)", r"ज़िंदगी\s*ख़त्म", r"जान\s*दे\s*दू",
 ]
+
+# The helpline must be reachable from CODE, not only from the prompt string:
+# Gemini's safety filter blocks exactly this content, which would otherwise
+# leave the user with a generic apology and no help.
+CRISIS_HELP_TEXT = (
+    "\U0001F4DE Please talk to someone who can be with you right now.\n\n"
+    "India \u2014 Tele-MANAS: 14416 (free, 24x7)\n"
+    "AASRA: 9152987821\n\n"
+    "I am here, but I am not a substitute for a person who can sit with you "
+    "tonight. Please reach out to them."
+)
 
 
 def _tokens(text: str) -> list[str]:
@@ -149,10 +180,9 @@ def classify_intent(text: str) -> Intent:
     if not content:
         return Intent.SMALLTALK
 
-    if any(t in _EMOTION for t in content):
-        return Intent.SUBSTANTIVE
-
     # A message made up entirely of one kind of light token is that kind.
+    # This is checked BEFORE _EMOTION on purpose: "thanks for your help" and
+    # "oh god" are not cries for guidance.
     for vocabulary, intent in (
         (_GREETING, Intent.GREETING),
         (_GRATITUDE, Intent.GRATITUDE),
@@ -162,7 +192,6 @@ def classify_intent(text: str) -> Intent:
         if all(t in vocabulary for t in content):
             return intent
 
-    # Mixed light tokens with nothing else: still small talk.
     light = _GREETING | _GRATITUDE | _FAREWELL | _FILLER
     if all(t in light for t in content):
         return Intent.SMALLTALK
@@ -171,5 +200,11 @@ def classify_intent(text: str) -> Intent:
 
 
 def should_retrieve(text: str) -> bool:
-    """Only substantive messages justify pulling a Gita passage."""
+    """Only substantive messages justify pulling a Gita passage.
+
+    A crisis message is substantive but must NOT get one: quoting Chapter 2.27
+    at someone who said they want to die is the worst possible answer.
+    """
+    if is_crisis(text):
+        return False
     return classify_intent(text) is Intent.SUBSTANTIVE

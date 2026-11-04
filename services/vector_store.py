@@ -34,6 +34,8 @@ _collection = _client.get_or_create_collection(
 # dataset keeps working.
 _ENGLISH_KEYS = ("Enlgish Translation", "English Translation")
 
+_INDEX_READY = False
+
 _PROBE_QUERY = "duty devotion and the nature of the self"
 
 
@@ -54,8 +56,15 @@ def _needs_rebuild() -> bool:
             query_texts=[_PROBE_QUERY], n_results=1, include=["metadatas"]
         )
         return not result.get("metadatas", [[]])[0]
-    except Exception:
+    except Exception as exc:                                  # noqa: BLE001
+        print(f"[vector_store] probe failed ({exc}); will rebuild")
         return True
+
+
+def _mark_ready(count: int) -> int:
+    global _INDEX_READY
+    _INDEX_READY = count > 0
+    return count
 
 
 def build_index(force: bool = False) -> int:
@@ -67,7 +76,7 @@ def build_index(force: bool = False) -> int:
     committed sqlite file.
     """
     if not force and not _needs_rebuild():
-        return _collection.count()
+        return _mark_ready(_collection.count())
 
     with _DATA_PATH.open("r", encoding="utf-8") as f:
         verses = json.load(f)
@@ -99,15 +108,44 @@ def build_index(force: bool = False) -> int:
         })
 
     _collection.upsert(documents=documents, ids=ids, metadatas=metadatas)
-    return _collection.count()
+    return _mark_ready(_collection.count())
 
 
-# Ensure an index exists at import time (no-op when already built).
-build_index()
+def index_ready() -> bool:
+    """True when retrieval is known to be usable."""
+    return _INDEX_READY
+
+
+def ensure_index() -> bool:
+    """Build the index if needed, without ever raising.
+
+    A failure here must NOT propagate out of module import: the bot would never
+    start, and systemd's Restart=always would turn that into a permanent
+    10-second crash loop. Running un-grounded is bad, but being down is worse,
+    and index_ready() lets callers and the verifier see the difference.
+    """
+    global _INDEX_READY
+    try:
+        count = build_index()
+        _INDEX_READY = count > 0
+        if _INDEX_READY:
+            print(f"[vector_store] index ready with {count} verses")
+        else:
+            print("[vector_store] WARNING: index is empty; retrieval disabled")
+    except Exception as exc:                                  # noqa: BLE001
+        _INDEX_READY = False
+        print(f"[vector_store] ERROR: index unavailable ({exc}); "
+              "continuing without scripture grounding")
+    return _INDEX_READY
+
+
+ensure_index()
 
 
 def get_relevant_passages(query: str, k: int = 1) -> str:
     """Return the most semantically relevant Gita passage(s) as plain text."""
+    if not _INDEX_READY:
+        return ""
     results = _collection.query(
         query_texts=[query],
         n_results=k,
