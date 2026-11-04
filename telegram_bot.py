@@ -7,6 +7,7 @@ Connects Telegram users directly to the Krishna GPT pipeline
 import os
 import asyncio
 import logging
+import datetime as dt
 
 from dotenv import load_dotenv
 from telegram import Update
@@ -57,6 +58,29 @@ _RESTING = (
     "Return tomorrow, dear one, and I shall be here."
 )
 _SLOW_DOWN = "\U0001F33F Breathe with me a moment, dear one. Then speak again."
+
+# ── Heartbeat ──────────────────────────────────────────────────────────────────
+# An off-box watchdog reads this file. It is written from inside the event loop
+# on purpose: a live process with a wedged loop would still answer nobody.
+_HEARTBEAT_PATH = _STATE_DIR / "heartbeat"
+_HEARTBEAT_SECONDS = int(os.getenv("KRISHNA_HEARTBEAT_SECONDS", "60"))
+
+
+async def heartbeat_loop() -> None:
+    """Write a UTC timestamp every interval, forever. Never fatal."""
+    while True:
+        try:
+            _STATE_DIR.mkdir(parents=True, exist_ok=True)
+            _HEARTBEAT_PATH.write_text(
+                dt.datetime.now(dt.timezone.utc).isoformat()
+            )
+        except Exception as exc:
+            logger.warning("heartbeat write failed: %s", exc)
+        await asyncio.sleep(_HEARTBEAT_SECONDS)
+
+
+async def _post_init(application) -> None:
+    application.create_task(heartbeat_loop())
 
 
 
@@ -153,7 +177,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 def main() -> None:
     """Start the bot using long-polling."""
-    app = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
+    app = (Application.builder()
+           .token(TELEGRAM_BOT_TOKEN)
+           .post_init(_post_init)
+           .build())
 
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))

@@ -1,0 +1,31 @@
+[Unit]
+Description=Krishna GPT Telegram bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=krishna
+Group=krishna
+WorkingDirectory=/opt/krishna-gpt
+EnvironmentFile=/etc/krishna-gpt/krishna.env
+Environment=KRISHNA_CHROMA_DIR=/var/lib/krishna-gpt/chroma
+Environment=KRISHNA_STATE_DIR=/var/lib/krishna-gpt
+ExecStart=/opt/krishna-gpt/.venv/bin/python /opt/krishna-gpt/telegram_bot.py
+Restart=always
+RestartSec=10
+# Do not give up permanently if it flaps during an outage
+StartLimitIntervalSec=0
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/krishna-gpt
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,22 @@
+[Unit]
+Description=Krishna GPT idle-reclamation keeper
+After=network-online.target
+
+[Service]
+Type=simple
+User=krishna
+Group=krishna
+# Lowest priority: must never compete with the bot for CPU
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/opt/krishna-gpt/.venv/bin/python /opt/krishna-gpt/deploy/keeper.py
+Restart=always
+RestartSec=30
+StartLimitIntervalSec=0
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
