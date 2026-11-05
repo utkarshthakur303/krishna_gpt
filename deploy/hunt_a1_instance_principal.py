@@ -16,6 +16,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 logging.basicConfig(format="%(asctime)s | hunter | %(levelname)s | %(message)s",
                     level=logging.INFO, stream=sys.stdout)
@@ -78,8 +79,17 @@ def main() -> int:
             if i.lifecycle_state in ("RUNNING", "PROVISIONING", "STARTING")]
         if running:
             log.info("A1 already exists (%s) - nothing to do", running[0].lifecycle_state)
-            notify(f"✅ Krishna GPT: A1 instance exists ({running[0].lifecycle_state}). "
-                   "Migrate the bot when convenient.")
+            # Notify ONCE. A timer re-runs this every 10 minutes, and the first
+            # version messaged the owner on every single run.
+            marker = Path("/var/lib/krishna-gpt/a1-found")
+            if not marker.exists():
+                notify(f"\u2705 Krishna GPT: A1 capacity found, instance is "
+                       f"{running[0].lifecycle_state}. Migrating the bot.")
+                try:
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.write_text(running[0].id)
+                except Exception as exc:
+                    log.warning("could not write found-marker: %s", exc)
             return 0
 
         details = oci.core.models.LaunchInstanceDetails(

@@ -42,14 +42,17 @@ alert() {                                          # $1 = symptom key, $2 = text
 }
 
 # ── 1. Is the host reachable at all? ──────────────────────────────────────────
-AGE=$(ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
-        -o BatchMode=yes "ubuntu@$HOST" \
-        'sudo test -f /var/lib/krishna-gpt/heartbeat && echo $(( $(date +%s) - $(sudo stat -c %Y /var/lib/krishna-gpt/heartbeat) ))' 2>/dev/null)
+# The key on this host is restricted by a forced command on the bot host, so
+# whatever we send, the remote only ever prints the heartbeat's mtime. That
+# means a compromise of this watchdog cannot be used to log into the bot.
+STAMP=$(ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
+        -o BatchMode=yes "ubuntu@$HOST" true 2>/dev/null | tr -dc '0-9')
 
-if [ -z "$AGE" ]; then
-  alert unreachable "host $HOST is unreachable or has no heartbeat file (instance stopped, reclaimed, or network down)"
+if [ -z "$STAMP" ]; then
+  alert unreachable "host $HOST is unreachable or has no heartbeat (instance stopped, reclaimed, or network down)"
   exit 1
 fi
+AGE=$(( $(date +%s) - STAMP ))
 
 # ── 2. Is the event loop still beating? ───────────────────────────────────────
 if [ "$AGE" -gt "$MAX_AGE" ]; then

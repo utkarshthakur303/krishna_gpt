@@ -1,0 +1,9 @@
+[Unit]
+Description=Krishna GPT off-box watchdog (watches the A1 bot from the micro)
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/krishna-gpt/watchdog.env
+ExecStart=/opt/krishna-gpt/deploy/watchdog.sh
+SuccessExitStatus=0 1
